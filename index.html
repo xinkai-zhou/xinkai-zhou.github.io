@@ -434,6 +434,18 @@ input::placeholder{opacity:1;color:var(--muted)}
   .intro{padding-block:23px}
   .shoreline{width:min(100%,510px);margin:14px 0 17px}
 }
+
+#chart{
+  position:relative;
+  --feather:linear-gradient(to right,rgba(0,0,0,0) 0%,rgba(0,0,0,0.043) 2.5%,rgba(0,0,0,0.1563) 5%,rgba(0,0,0,0.3164) 7.5%,rgba(0,0,0,0.5) 10%,rgba(0,0,0,0.6836) 12.5%,rgba(0,0,0,0.8438) 15%,rgba(0,0,0,0.957) 17.5%,rgba(0,0,0,1) 20%);
+  -webkit-mask-image:var(--feather);
+  mask-image:var(--feather);
+}
+@media(max-width:800px){#chart{--feather:linear-gradient(to right,rgba(0,0,0,0) 0%,rgba(0,0,0,0.043) 1.5%,rgba(0,0,0,0.1563) 3%,rgba(0,0,0,0.3164) 4.5%,rgba(0,0,0,0.5) 6%,rgba(0,0,0,0.6836) 7.5%,rgba(0,0,0,0.8438) 9%,rgba(0,0,0,0.957) 10.5%,rgba(0,0,0,1) 12%,rgba(0,0,0,1) 88%,rgba(0,0,0,0.957) 89.5%,rgba(0,0,0,0.8438) 91%,rgba(0,0,0,0.6836) 92.5%,rgba(0,0,0,0.5) 94%,rgba(0,0,0,0.3164) 95.5%,rgba(0,0,0,0.1563) 97%,rgba(0,0,0,0.043) 98.5%,rgba(0,0,0,0) 100%)}}
+#chart canvas{position:absolute;inset:0;width:100%;height:100%}
+#motion-toggle{color:var(--blue)}
+#motion-toggle svg{width:16px;height:16px}
+#motion-toggle:hover{border-color:var(--blue)}
 </style>
 </head>
 <body>
@@ -634,12 +646,348 @@ const topicList = site.topics.map(t=>`
     <h3>${text(t.name)} ${arrow('out')}</h3><p class="topic-question">${text(t.question)}</p><p>${text(t.summary)}</p>
   </a>`).join('');
 const lead = (heading,body='')=>`<div class="lead"><h1>${heading}</h1>${body?`<p>${body}</p>`:''}</div>`;
-let slide = 0;
-function shift(n) {
-  slide=(slide+n+site.figures.length)%site.figures.length;
-  el('chart').innerHTML=art(slide);
-  el('caption').textContent=site.figures[slide];
+// The caller supplies elapsed time only while the panorama is visible and playing.
+function createHarbor(svg, random = Math.random) {
+  const { sin, cos, PI } = Math;
+  const water = svg.querySelector('#zh-water path');
+  const still = water.getAttribute('d');
+  // Use the actual endpoints of the pen strokes in coast.js. Nearby points
+  // drift together, with a little more swell in the foreground.
+  const strokes = Array.from(still.matchAll(/M([\d.]+)\s+([\d.]+)H([\d.]+)/g),
+    ([, a, y, b]) => [+a, +y, +b]);
+  const round = n => Math.round(n * 100) / 100;
+  function ripple(t) {
+    if (!t) {
+      water.setAttribute('d', still);
+      return;
+    }
+    const amount = .5 - .5 * cos(PI * Math.min(1, t / 1.1));
+    let d = '';
+    for (const [a, y, b] of strokes) {
+      const depth = (y - 136) / 35;
+      const point = x => {
+        const drift = (4 + 6 * depth) * sin(x * .026 - y * .5 - 1.66 * t)
+          + (1 + 3 * depth) * sin(x * .073 + y * .3 + 1.29 * t);
+        const rise = (1 + depth * .65) * sin(x * .054 + y * .22 - 2.32 * t);
+        return round(x + amount * drift) + ' ' + round(y + amount * rise);
+      };
+      const third = (b - a) / 3;
+      d += 'M' + point(a) + 'C' + point(a + third) + ' ' + point(b - third) + ' ' + point(b);
+    }
+    water.setAttribute('d', d);
+  }
+
+  // Borrow just the whitespace above the engraving for wing tips. Clip the
+  // flyby to the shoreline's width without resizing or moving the landmarks.
+  svg.style.overflow = 'visible';
+  svg.insertAdjacentHTML('beforeend', `
+    <svg x="0" y="-20" width="720" height="215" viewBox="0 -20 720 215"
+         overflow="hidden" aria-hidden="true">
+      <g id="zh-gull" stroke-width="1.65" fill="#faf9f3" transform="translate(-40 0)">
+        <path/>
+        <path d="M-14 -1L-7 -.4Q-4 -2 3 -2Q6 -2 8 -3.4Q12 -5 13 -1.7L17 -.2L13 .3Q11 1.3 8 1Q4 4 -2 3L-8 1.5L-15 2Z"/>
+        <circle cx="10.7" cy="-1.9" r=".78" fill="currentColor" stroke="none"/>
+        <path/>
+      </g>
+    </svg>`);
+  const gull = svg.querySelector('#zh-gull');
+  const [far, , near] = gull.querySelectorAll('path');
+  // Project the near and far wings separately. The wrists lead the tapered
+  // primaries on each stroke, with stretches of gliding between wingbeats.
+  function wing(path, side, wrist, tip, bank) {
+    const front = side > 0;
+    const joint = side * (front ? 10 : 12);
+    const end = side * (front ? 23 : 29) * (1 - .15 * tip * tip);
+    const h = -8.4 - wrist * 5.6 + side * bank;
+    const k = -3 - tip * 11 + side * bank * 1.8;
+    path.setAttribute('d', `M${side * -2.5} -1 Q${joint - side * 4} ${h - 1} ${joint} ${h - 1}
+      Q${(joint + end) / 2} ${h - 1} ${end} ${k}
+      Q${(joint + end) / 2} ${h + 2} ${joint} ${h + 2}
+      Q${joint - side * 3} ${h + 2} ${side * 4} 0`);
+  }
+  // Each row gives the gull's height at the same points across the bay, in
+  // SVG coordinates. Dips pass between the shells, the pearl and the pylons.
+  const across = [-35, 30, 90, 158, 235, 292, 360, 415, 484, 548, 618, 702, 755];
+  const flights = [
+    [49, 32, 18,  5,  9, 16,  1,  6, 10, 23, 10, 24, 47],
+    [12, 14, 11,  4,  4,  4,  1,  6,  7,  3,  9, 46, 94],
+    [95, 49, 26,  7,  4,  4,  2, 27,  9,  5,  4,  9, 18],
+    [32, 11,  4,  5,  8, 46,  0,  5, 10, 33,  5, 14, 20],
+    [97, 47, 15,  1,  4, 30,  2, 11,  4,  3,  8, 36, 87],
+    [ 2,  7, 11,  8,  5,  4,  0, 28,  9, 37,  9,  5,  1],
+    [54, 23,  8,  1,  5, 47,  1,  5,  7,  9,  9, 43, 75],
+    [11, 32, 23,  2,  4,  9,  3, 10,  5, 34,  8, 34, 48],
+    [87, 46, 12,  3,  3, 44,  1, 27,  7,  3,  0,  2,  6],
+    [31, 31, 26,  7,  4,  4,  1,  8, 12, 35,  9, 12, 55],
+    [ 4, 14, 19,  8,  6, 32,  1, 26,  8, 10, 10, 40, 90],
+    [77, 40, 19,  1,  3, 20,  3,  7, 10, 34,  7, 17,  9],
+    [39,  9,  5,  7,  5,  7,  3, 18,  6,  1,  7, 40, 31],
+    [ 7, 23, 19,  4,  8, 45,  2, 23, 10, 32,  8, 35, 66],
+    [94, 45, 10,  1,  7, 13,  3,  3,  1,  5, 10, 28, 17],
+    [24,  7, 16,  8,  8, 38,  1,  3, 11, 21, 10,  4,  2],
+    [72, 43, 22,  6,  5, 12,  1, 29,  9, 26, 10, 37, 80],
+    [61, 19,  7,  2,  5, 41,  2,  8,  4, 12,  6, 36, 22],
+    [ 6,  8,  4,  1,  7, 25,  2,  8, 11, 28,  8, 47, 88],
+    [70, 45, 19,  5,  8, 46,  1, 11,  4, 25,  5,  5, 37]
+  ];
+  let cycle = -1, route = -1;
+  function fly(t, pass) {
+    if (cycle !== pass) {
+      // Uniform over all routes on the first pass, then skip the previous
+      // route in the draw. Clock pauses and resizes never redraw a route.
+      const pick = Math.floor(random() * (flights.length - (route >= 0 ? 1 : 0)));
+      route = route >= 0 && pick >= route ? pick + 1 : pick;
+      cycle = pass;
+    }
+    const flight = flights[route];
+    const u = t / 8.4;
+    if (u > 1) {
+      gull.setAttribute('transform', `translate(755 ${flight[flight.length - 1]})`);
+      return;
+    }
+    const wind = (route % 5) * 2 * PI / 5;
+    const x = -35 + 790 * (u + .013 * (sin(2 * PI * u + wind) - sin(wind)));
+    // Monotone cubic Hermite segments meet at one common slope at each
+    // waypoint. No overshoot across the skyline, even in a deep swoop.
+    const slope = i => (flight[i+1] - flight[i]) / (across[i+1] - across[i]);
+    const tangent = i => {
+      if (!i) return slope(0);
+      if (i === across.length - 1) return slope(i - 1);
+      const a = slope(i - 1), b = slope(i);
+      return a * b > 0 ? 2 * a * b / (a + b) : 0;
+    };
+    let i = 0;
+    while (i < across.length - 2 && x > across[i + 1]) i++;
+    const width = across[i + 1] - across[i], f = (x - across[i]) / width;
+    const a = tangent(i), b = tangent(i+1), m = slope(i);
+    const p = 3*m - 2*a - b, q = a + b - 2*m;
+    const beat = 2 * PI * (t * 1.55 + .08 * sin(2 * t));
+    const active = Math.max(0, sin(2 * PI * 3 * u + .4)) ** 2;
+    const y = flight[i] + width * f * (a + f * (p + f * q)) + .8 * active * sin(beat);
+    const angle = 17 * Math.atan(a + f * (2 * p + f * 3 * q));
+    const bank = 1.8 * sin(4 * PI * u);
+    gull.setAttribute('transform', `translate(${round(x)} ${round(y)}) rotate(${round(angle)})`);
+    for (const side of [-1, 1]) {
+      wing(side < 0 ? near : far, side, active * sin(beat), active * sin(beat - .6), bank);
+    }
+  }
+  // Two poses, drawn over the original in the statue's local coordinates.
+  // Shoulder, elbow and cuff contours share a clock. The waist stays fixed.
+  const girl = svg.querySelector('#zh-fisher-girl');
+  const paths = girl.querySelectorAll('path');
+  const pearl = girl.querySelector('circle');
+  const number = /-?[\d.]+/g;
+  function pose(index, turned, lifted) {
+    const path = paths[index], rest = path.getAttribute('d');
+    const values = d => d.match(number).map(Number);
+    const base = values(rest), turn = values(turned || rest), lift = values(lifted);
+    return (look, reach) => {
+      let i = 0;
+      path.setAttribute('d', look || reach ? rest.replace(number, () => {
+        const j = i++;
+        return round(base[j] + look * (turn[j]-base[j]) + reach * (lift[j]-base[j]));
+      }) : rest);
+    };
+  }
+  const contours = [
+    // Far arm and palm. Both palms and their cuffs rise by the same ten
+    // units as the pearl, while the elbows open and the shoulders lift.
+    pose(2,
+      'M83 44C92 43 94 37 96 30L84 16L89 9Q91 12 89 16L101 29Q101 36 92 46L90 54L78 52Z',
+      'M83 38C91 37 92 31 92.5 24L84 6L89 -1Q91 2 89 6L97.5 23Q98 31 92 40L90 49L78 48Z'),
+    // Near arm, neckline and fitted bodice.
+    pose(5,
+      'M78 13Q75 9 80 10L84 13L83 17L73 31C73 36 77 41 81 43Q85 45 88 42C91 40 91 43 93 45Q96 49 92 52C88 61 93 66 91 73L70 74Q69 69 74 63C78 54 74 49 71 44Q68 36 68 30L79 17Z',
+      'M78 3Q75 -1 80 0L84 3L83 7L73 24C73.3 31 76 35 81 37Q85 39 88 36C91 34 91 37 93 39Q96 44 92 47C88 57 93 66 91 73L70 74Q69 69 74 63C78 52 74 45 71 38Q68 32 68 23L79 7Z'),
+    pose(6,
+      'M78 43Q86 51 90 44M76 52Q85 51 92 53M77 19L81 21M87 20L91 18M69 37L74 36M94 36L98 38',
+      'M78 37Q86 45 90 38M76 47Q85 46 92 48M77.7 9L81 11M86 10L90 8M69 31L74 30M91.6 30L96 32'),
+    // Lift only the upper folds. The lower net drapes over the same hip.
+    pose(9,'M76 53C63 58 65 74 70 84Q83 86 83 70Q74 76 71 65Q70 60 76 58Z',
+           'M76 48C63 54 65 74 70 84Q83 86 83 70Q74 76 71 65Q70 57 76 53Z'),
+    pose(10, null, 'M73 52Q64 67 74 74M70 73Q76 78 83 76M70 78L79 81M74 74L71 83M79 74L76 84')
+  ];
+  // Rotate the face and bun as a unit. Pin the ends of the neck to the
+  // collar as she looks after the bird, then raises her chin to the pearl.
+  const face = paths[3].getAttribute('d'), hair = paths[4].getAttribute('d');
+  function gaze(look, reach) {
+    const a = (-16 * look - 23 * reach) * PI / 180;
+    const dx = 3 * look + .8 * reach, dy = -.75 * look - 4.8 * reach;
+    const turn = (_, x, y) => {
+      x -= 82;
+      y -= 35;
+      return round(82 + dx + x*cos(a) - y*sin(a)) + ' ' + round(35 + dy + x*sin(a) + y*cos(a));
+    };
+    const xy = /(\d+) (\d+)/g;
+    const neck = `M${round(80 + look + reach)} ${round(43 - 6*reach)}`;
+    const collar = `L${round(84 + look + reach)} ${round(44 - 6*reach)}`;
+    paths[3].setAttribute('d', look || reach ? face.replace(xy,turn).replace(/^M[^L]+/,neck).replace(/L[^L]+$/,collar) : face);
+    paths[4].setAttribute('d', look || reach ? hair.replace(xy,turn) : hair);
+  }
+  let moving = false;
+  const ease = t => .5 - .5 * cos(PI * Math.max(0, Math.min(1, t)));
+  function gesture(t) {
+    if (!moving && (t <= 9 || t >= 16)) return;
+    const rise = ease((t - 11) / 2);
+    const reach = rise * (1 - ease((t - 13) / 3));
+    const look = ease((t - 9) / 2) * (1 - rise);
+    moving = !!(look || reach);
+    for (const draw of contours) draw(look, reach);
+    gaze(look, reach);
+    pearl.setAttribute('cy', round(8.6 - 10 * reach));
+  }
+  return seconds => {
+    const t = seconds % 25;
+    ripple(seconds);
+    fly(t, Math.floor(seconds / 25));
+    gesture(t);
+  };
 }
+
+// A fixed-width window moves over an infinite procession of crests. Each
+// strand samples the same traveling field at a different depth in the bundle.
+function createRibbon(chart) {
+  const svg = chart.querySelector('svg');
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const widths = Array.from(svg.querySelectorAll('path'), p => +p.getAttribute('stroke-width'));
+  const blue = getComputedStyle(svg).color;
+  chart.append(canvas);
+
+  const {sin, cos, exp} = Math;
+  const steps = 180, spacing = .47;
+  const row = new Float32Array(steps+3);
+  function draw(seconds) {
+    const origin = seconds / 17;
+    const first = Math.floor(origin / spacing) - 2;
+    const last = Math.ceil((origin+1) / spacing) + 1;
+    ctx.clearRect(0, 0, 720, 480);
+    for (let i = 0; i < widths.length; i++) {
+      const t = i / (widths.length-1);
+      const base = 316 + 79*t;
+      for (let j = 0; j < row.length; j++) {
+        const u = origin + (j-1)/steps;
+        row[j] = base + 16*sin(15.9*u + 5.2*t + .23*seconds)
+          + 12*cos(18*u + 4*t - .17*seconds);
+      }
+      // Index crests in space, never by frame number. Each has its own
+      // phase and width, and alternates which edge of the ribbon rises.
+      for (let n = first; n <= last; n++) {
+        const z = n%2 === 0 ? t : 1-t;
+        const center = .28 + n*spacing + .029*sin(2.17*n+.32*seconds)
+          + (t-.5)*(.065+.047*sin(1.78*n+.26*seconds));
+        const sigma = .095 + .016*sin(2.23*n+.39*seconds)
+          + .036*(t-.5)*cos(1.71*n-.2*seconds);
+        const apex = 92 + 21*sin(2.96*n-.35*seconds)
+          + z*(155 + 42*sin(1.72*n+.43*seconds));
+        const split = n%3 === 2 ? (.5 + .5*sin(.56*seconds+1.22*n+1.2*t))**2 : 0;
+        const height = (base - apex)*(1+.18*split);
+        const mid = (center-origin)*steps+1, spread = sigma*steps;
+        const from = Math.max(0, Math.ceil(mid-5*spread));
+        const to = Math.min(row.length-1, Math.floor(mid+5*spread));
+        for (let j = from; j <= to; j++) {
+          const q = (j-mid)/spread;
+          const bell = exp(-.5*q*q);
+          row[j] -= height * (split ? bell-.43*split*exp(-3.7*q*q) : bell);
+        }
+      }
+      ctx.lineWidth = widths[i];
+      ctx.beginPath();
+      for (let j = 0; j < row.length; j++) {
+        const y = row[j];
+        ctx.lineTo((j-1)*720/steps, y);
+      }
+      ctx.stroke();
+    }
+  }
+  function size(seconds) {
+    const width = Math.min(1440, Math.round(chart.clientWidth * Math.max(1.75, devicePixelRatio)));
+    if (!width || width === canvas.width && canvas.height === Math.round(width*2/3)) return;
+    canvas.width = width;
+    canvas.height = Math.round(width*2/3);
+    ctx.setTransform(canvas.width/720, 0, 0, canvas.height/480, 0, 0);
+    ctx.strokeStyle = blue;
+    ctx.lineJoin = ctx.lineCap = 'round';
+    ctx.globalAlpha = .84;
+    draw(seconds);
+    svg.style.visibility = 'hidden';
+  }
+  return {draw, size};
+}
+
+const quietMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let motionPaused = quietMotion.matches, stopHomeMotion;
+quietMotion.addEventListener('change', () => { motionPaused = quietMotion.matches; });
+
+function startHomeMotion() {
+  if (!window.IntersectionObserver || !window.ResizeObserver) return;
+  const chart = el('chart'), harbor = document.querySelector('.coast');
+  const button = el('motion-toggle');
+  const ribbon = createRibbon(chart);
+  if (!ribbon) return;
+  const fly = createHarbor(harbor);
+  let waveTime = 0, seaTime = 0, waveVisible = false, seaVisible = false;
+  let frame = null, previous = null, next = 0, disposed = false;
+  const step = 1000/30;
+
+  function tick(now) {
+    if (disposed) return;
+    frame = requestAnimationFrame(tick);
+    if (now < next - 1) return;
+    const dt = previous === null ? 0 : Math.min((now-previous)/1000, .1);
+    previous = now;
+    next = next && next > now-step ? next+step : now+step;
+    if (waveVisible) ribbon.draw(waveTime += .8 * dt);
+    if (seaVisible) fly(seaTime += dt);
+  }
+  function sync() {
+    if (disposed || motionPaused || document.hidden || !(waveVisible || seaVisible)) {
+      if (frame !== null) cancelAnimationFrame(frame);
+      frame = previous = null;
+      next = 0;
+    } else if (frame === null) {
+      frame = requestAnimationFrame(tick);
+    }
+  }
+  function updateButton() {
+    button.title = motionPaused ? 'Play homepage animations' : 'Pause homepage animations';
+    button.setAttribute('aria-label', button.title);
+    button.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">' +
+      (motionPaused ? '<path d="M5 2.5L14 8L5 13.5Z"/>' : '<path d="M4 3H6.5V13H4ZM9.5 3H12V13H9.5Z"/>') + '</svg>';
+    button.hidden = false;
+    sync();
+  }
+  button.onclick = () => {
+    motionPaused = !motionPaused;
+    updateButton();
+  };
+  quietMotion.addEventListener('change', updateButton);
+  document.addEventListener('visibilitychange', sync);
+  const visibility = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.target === chart) waveVisible = entry.intersectionRatio > 0;
+      else seaVisible = entry.intersectionRatio >= .35;
+    }
+    sync();
+  }, {threshold: [0, .01, .35]});
+  visibility.observe(chart);
+  visibility.observe(harbor);
+  const resize = new ResizeObserver(() => ribbon.size(waveTime));
+  resize.observe(chart);
+  ribbon.size(0);
+  fly(0);
+  updateButton();
+  return () => {
+    disposed = true;
+    sync();
+    visibility.disconnect();
+    resize.disconnect();
+    quietMotion.removeEventListener('change', updateButton);
+    document.removeEventListener('visibilitychange', sync);
+  };
+}
+
 function home() {
   const university=text(site.university.replaceAll('–','-')).replace('Hong Kong','<span>Hong Kong</span>');
   return `<section class="hero wrap">
@@ -652,14 +1000,10 @@ function home() {
         <a href="#publications" class="link">Publications ${arrow('out')}</a>
       </div>
     </div>
-    <figure aria-label="Illustrations inspired by continuous monitoring">
-      <div id="chart"></div>
+    <figure>
+      <div id="chart" role="img" aria-label="Functional curves. Blue curves that travel from right to left as the peaks rise, widen and fold together.">${art(0)}</div>
       <figcaption>
-        <div id="caption" role="status" aria-live="polite"></div>
-        <div class="pager">
-          <button aria-label="Previous illustration" id="previous">${arrow('left')}</button>
-          <button aria-label="Next illustration" id="next">${arrow()}</button>
-        </div>
+        <div class="pager"><button id="motion-toggle" type="button" hidden></button></div>
       </figcaption>
     </figure>
   </section>
@@ -885,6 +1229,8 @@ function menu(open) {
   if(open)el('nav').firstElementChild.focus();
 }
 function render(focus=false) {
+  stopHomeMotion?.();
+  stopHomeMotion = null;
   const [key,id]=location.hash.slice(1).split('/');
   // Keyboard skip focuses the current page. A direct #main URL falls back to Home.
   const page=key==='contact'?'join':Object.hasOwn(pages,key)?key:'home';
@@ -895,12 +1241,7 @@ function render(focus=false) {
     else a.removeAttribute('aria-current');
   }
   el('main').innerHTML=page==='home'?content:`<div class="wrap interior">${content}</div>`;
-  if(page==='home') {
-    el('next').onclick=()=>shift(1);
-    el('previous').onclick=()=>shift(-1);
-    slide=0;
-    shift(0);
-  }
+  if(page==='home') stopHomeMotion = startHomeMotion();
   if(page==='publications') initFilters();
   menu(false);
   if(focus)el('main').focus({preventScroll:true});
